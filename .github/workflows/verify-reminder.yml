@@ -1,0 +1,60 @@
+name: Verify reminder rescheduling
+on:
+  push:
+    branches: [verify/67662-sqlite]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 3
+          submodules: true
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.4'
+          extensions: bz2, curl, gd, intl, mbstring, sqlite3, pdo_sqlite, zip, imagick
+          coverage: none
+      - name: Install Nextcloud with SQLite
+        run: |
+          composer install --no-interaction --no-progress
+          mkdir -p data
+          cp tests/preseed-config.php config/config.php
+          php occ maintenance:install --database sqlite --admin-user admin --admin-pass testpassword
+          php occ app:enable files_reminders
+      - name: Read the updated date directly from the database
+        run: |
+          cat > /tmp/check-reminder.php <<'PHP'
+          <?php
+          require getcwd() . '/lib/base.php';
+          use OCP\Server;
+          use OCP\IUserManager;
+          use OCP\Files\IRootFolder;
+          use OCA\FilesReminders\Service\ReminderService;
+          use OCA\FilesReminders\Db\ReminderMapper;
+          $stage = $argv[1];
+          $user = Server::get(IUserManager::class)->get('admin');
+          $file = Server::get(IRootFolder::class)->getUserFolder('admin')->newFile("reminder-$stage.txt");
+          $service = Server::get(ReminderService::class);
+          $old = new DateTime('2037-03-01T10:00:00Z');
+          $new = new DateTime('2037-03-05T10:00:00Z');
+          if (!$service->createOrUpdate($user, $file->getId(), $old) || $service->createOrUpdate($user, $file->getId(), $new)) {
+              throw new RuntimeException('Unexpected create/update result');
+          }
+          $stored = Server::get(ReminderMapper::class)->findDueForUser($user, $file->getId())->getDueDate();
+          echo "$stage: " . $stored->format(DATE_ATOM) . PHP_EOL;
+          if ($stored != ($stage === 'before' ? $old : $new)) {
+              throw new RuntimeException('Unexpected date in SQLite');
+          }
+          PHP
+          service=apps/files_reminders/lib/Service/ReminderService.php
+          git show "HEAD~2:$service" > "$service"
+          php /tmp/check-reminder.php before
+          git restore "$service"
+          php /tmp/check-reminder.php after
+      - name: Run the existing reminder service tests
+        run: composer run test -- apps/files_reminders/tests/Service/ReminderServiceTest.php
