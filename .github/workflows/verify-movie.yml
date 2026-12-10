@@ -1,0 +1,40 @@
+name: Verify unreadable movie previews
+on:
+  push:
+    branches: [verify/67998-movie]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 3
+          submodules: true
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.4'
+          extensions: bz2, curl, gd, intl, mbstring, sqlite3, pdo_sqlite, zip, imagick
+          coverage: none
+      - name: Install Nextcloud with SQLite
+        run: |
+          composer install --no-interaction --no-progress
+          mkdir -p data
+          cp tests/preseed-config.php config/config.php
+          php occ maintenance:install --database sqlite --admin-user admin --admin-pass testpassword
+      - name: Verify the regression on the original provider
+        run: |
+          provider=lib/private/Preview/Movie.php
+          git show 420fc99:$provider > "$provider"
+          if composer run test -- --filter testUnreadableRemoteMovieHasNoThumbnail tests/lib/Preview/MovieSparseFileTest.php > /tmp/before.log 2>&1; then
+            cat /tmp/before.log
+            exit 1
+          fi
+          cat /tmp/before.log
+          grep -F 'stream_get_meta_data()' /tmp/before.log
+          git restore "$provider"
+      - name: Verify the fixed provider
+        run: composer run test -- tests/lib/Preview/MovieSparseFileTest.php
