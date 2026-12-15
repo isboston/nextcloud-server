@@ -251,6 +251,27 @@ class ChunkingV2PluginTest extends TestCase {
 		$this->assertFalse($this->createPlugin()->beforePut($this->request, $this->response));
 	}
 
+	public static function invalidUploadTimes(): array {
+		return [
+			['X-OC-MTime', '0'],
+			['X-OC-MTime', '86400'],
+			['X-OC-CTime', '-1'],
+		];
+	}
+
+	#[DataProvider(methodName: 'invalidUploadTimes')]
+	public function testBeforeMoveRejectsInvalidUploadTime(string $header, string $value): void {
+		$storage = $this->createChunkedWriteStorage();
+		$uploadFolder = $this->createUploadFolder($storage);
+		$uploadFolder->method('childExists')->with('.target')->willReturn(false);
+		$this->mockTree($uploadFolder, $this->createExistingTarget($storage), $this->createDestinationParent());
+		$this->mockRequest('uploads/admin/upload-id/.file', [$header => $value]);
+
+		$this->response->expects($this->never())->method('setHeader');
+		$this->expectException(\InvalidArgumentException::class);
+		$this->createPlugin()->beforeMove('uploads/admin/upload-id/.file', 'files/admin/dir/f.bin');
+	}
+
 	private function createPlugin(): ChunkingV2Plugin {
 		$config = $this->createMock(IConfig::class);
 		$config->method('getSystemValue')
