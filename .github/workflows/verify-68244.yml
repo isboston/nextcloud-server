@@ -39,7 +39,8 @@ jobs:
         if: always()
         run: |
           docker run -d --name redis -p 127.0.0.1:6379:6379 redis:7-alpine
-          docker run -d --name storage -p 127.0.0.1:9000:9000 -e MINIO_ROOT_USER=fixture -e MINIO_ROOT_PASSWORD=fixtureonly minio/minio server /data
+          docker run -d --name storage -p 127.0.0.1:9000:9000 -e MINIO_ROOT_USER=fixture -e MINIO_ROOT_PASSWORD=fixtureonly -e MINIO_DEFAULT_BUCKETS=testdav bitnami/minio@sha256:50cec18ac4184af4671a78aedd5554942c8ae105d51a465fa82037949046da01
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 2 http://localhost:9000/minio/health/ready
           mv config/config.php /tmp/unit.config.php
           mv data /tmp/unitdata
           mkdir data
