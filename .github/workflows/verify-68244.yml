@@ -1,0 +1,81 @@
+name: DAV upload timestamps
+on:
+  push:
+    branches: ['ci/68244-*']
+permissions:
+  contents: read
+jobs:
+  dav:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 6
+          submodules: true
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.4'
+          extensions: bz2, curl, gd, intl, mbstring, sqlite3, pdo_sqlite, zip, imagick, redis
+          coverage: none
+      - name: Set up Nextcloud
+        run: |
+          composer install --no-interaction --no-progress
+          mkdir -p data
+          cp tests/preseed-config.php config/config.php
+          php occ maintenance:install --database sqlite --admin-user admin --admin-pass testpassword
+      - name: Reproduce on original plugin and run the fixed suite
+        run: |
+          file=apps/dav/lib/Upload/ChunkingV2Plugin.php
+          suite=apps/dav/tests/unit/Upload/ChunkingV2PluginTest.php
+          git show 17c7d02:$file > "$file"
+          if composer run test -- --filter testBeforeMoveRejectsInvalidUploadTime "$suite" >/tmp/old 2>&1; then cat /tmp/old; exit 1; fi
+          tail -45 /tmp/old
+          git restore "$file"
+          composer run test -- "$suite"
+          grep -E 'Failures: 3|Errors: 3|3 failures|3 errors' /tmp/old
+      - name: Check final MOVE against a temporary Redis and S3 instance
+        if: always()
+        run: |
+          docker run -d --name redis -p 127.0.0.1:6379:6379 redis:7-alpine
+          docker run -d --name storage -p 127.0.0.1:9000:9000 -e MINIO_ROOT_USER=fixture -e MINIO_ROOT_PASSWORD=fixtureonly -e MINIO_DEFAULT_BUCKETS=testdav bitnami/minio@sha256:50cec18ac4184af4671a78aedd5554942c8ae105d51a465fa82037949046da01
+          curl -fsS --retry 20 --retry-all-errors --retry-delay 2 http://localhost:9000/minio/health/ready
+          mv config/config.php /tmp/unit.config.php
+          mv data /tmp/unitdata
+          mkdir data
+          cat >config/config.php <<'PHP'
+          <?php
+          $CONFIG = [
+           'memcache.distributed'=>'\OC\Memcache\Redis',
+           'redis'=>['host'=>'127.0.0.1','port'=>6379],
+           'objectstore'=>['class'=>'OC\Files\ObjectStore\S3','arguments'=>[
+            'bucket'=>'testdav','autocreate'=>true,'key'=>'fixture','secret'=>'fixtureonly',
+            'hostname'=>'127.0.0.1','port'=>9000,'use_ssl'=>false,'use_path_style'=>true,'region'=>'us-east-1'
+           ]],
+           'debug'=>true,
+          ];
+          PHP
+          php occ maintenance:install --database sqlite --admin-user admin --admin-pass testpassword
+          php occ config:system:set trusted_domains 1 --value=127.0.0.1
+          php -S 127.0.0.1:8080 >/tmp/web 2>&1 &
+          sleep 2
+          base=http://127.0.0.1:8080/remote.php/dav
+          for stamp in 0 1700000000; do
+            url="$base/uploads/admin/upload$stamp"
+            dest="$base/files/admin/target$stamp.txt"
+            dav() { curl -su admin:testpassword -H "Destination: $dest" "$@"; }
+            dav -fS -X MKCOL "$url"
+            dav -fS -X PUT --data 'test' "$url/1"
+            code=$(dav -D /tmp/headers -o /tmp/reply -w '%{http_code}' -H "X-OC-MTime: $stamp" -H 'OC-Total-Length: 4' -X MOVE "$url/.file")
+            echo "$stamp -> $code"
+            head -c 650 /tmp/reply
+            if [ "$stamp" = 0 ]; then
+              test "$code" = 400
+              grep -F 'greater than one day' /tmp/reply
+              test "$(curl -su admin:testpassword -o /dev/null -w '%{http_code}' "$dest")" = 404
+            else
+              grep -i 'X-OC-MTime: accepted' /tmp/headers
+              test "$(curl -fsSu admin:testpassword "$dest")" = test
+            fi
+          done
