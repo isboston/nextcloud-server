@@ -59,6 +59,7 @@ jobs:
           require 'lib/base.php';
           try {
               $s = new \OC\Files\Storage\DAV(['host'=>'127.0.0.1:8899','user'=>'tester','password'=>'test']);
+              $s->getCache()->put('', ['mimetype'=>'httpd/unix-directory','size'=>0,'mtime'=>time(),'etag'=>'root','permissions'=>31]);
               foreach ([40,41,64] as $n) {
                   $path="test$n.txt";
                   $tag=str_repeat('a', $n);
