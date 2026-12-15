@@ -1,0 +1,40 @@
+name: Verify WebDAV ETags
+on:
+  push:
+    branches: [verify/68208-dav]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 3
+          submodules: true
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.4'
+          extensions: bz2, curl, gd, intl, mbstring, sqlite3, pdo_sqlite, zip, imagick
+          coverage: none
+      - name: Install Nextcloud with SQLite
+        run: |
+          composer install --no-interaction --no-progress
+          mkdir -p data
+          cp tests/preseed-config.php config/config.php
+          php occ maintenance:install --database sqlite --admin-user admin --admin-pass testpassword
+      - name: Verify the regression on the original provider
+        run: |
+          provider=lib/private/Files/Storage/DAV.php
+          git show HEAD~2:$provider > "$provider"
+          if composer run test -- --filter testHasUpdatedWithLongETag tests/lib/Files/Storage/DAVTest.php > /tmp/before.log 2>&1; then
+            cat /tmp/before.log
+            exit 1
+          fi
+          cat /tmp/before.log
+          grep -F 'Failed asserting that true is false' /tmp/before.log
+          git restore "$provider"
+      - name: Verify the fixed provider
+        run: composer run test -- tests/lib/Files/Storage/DAVTest.php
