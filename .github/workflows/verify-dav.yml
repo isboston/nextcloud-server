@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 3
+          fetch-depth: 10
           submodules: true
           persist-credentials: false
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
@@ -28,7 +28,7 @@ jobs:
       - name: Verify the regression on the original provider
         run: |
           provider=lib/private/Files/Storage/DAV.php
-          git show HEAD~2:$provider > "$provider"
+          git show f6094a9:$provider > "$provider"
           if composer run test -- --filter testHasUpdatedWithLongETag tests/lib/Files/Storage/DAVTest.php > /tmp/before.log 2>&1; then
             cat /tmp/before.log
             exit 1
@@ -38,3 +38,39 @@ jobs:
           git restore "$provider"
       - name: Verify the fixed provider
         run: composer run test -- tests/lib/Files/Storage/DAVTest.php
+      - name: Check actual Nextcloud cache against local PROPFIND responses
+        run: |
+          php occ config:system:set davstorage_allow_local_address --type=boolean --value=true
+          cat > /tmp/dav.py <<'PY'
+          from http.server import HTTPServer, BaseHTTPRequestHandler
+          class Dav(BaseHTTPRequestHandler):
+              def do_PROPFIND(self):
+                  etag = open('/tmp/tag').read()
+                  self.send_response(207)
+                  self.send_header('Content-Type', 'application/xml')
+                  self.end_headers()
+                  self.wfile.write(f'<d:multistatus xmlns:d="DAV:"><d:response><d:href>{self.path}</d:href><d:propstat><d:prop><d:getetag>"{etag}"</d:getetag><d:getcontentlength>10</d:getcontentlength><d:getcontenttype>text/plain</d:getcontenttype><d:getlastmodified>Tue, 15 Dec 2026 01:00:00 GMT</d:getlastmodified></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>'.encode())
+          HTTPServer(('127.0.0.1', 8899), Dav).serve_forever()
+          PY
+          python3 /tmp/dav.py &
+          cat > verify.php <<'PHP'
+          <?php
+          define('OC_CONSOLE', true);
+          require 'lib/base.php';
+          try {
+              $s = new \OC\Files\Storage\DAV(['host'=>'127.0.0.1:8899','user'=>'tester','password'=>'test']);
+              foreach ([40,41,64] as $n) {
+                  $path="test$n.txt";
+                  $tag=str_repeat('a', $n);
+                  file_put_contents('/tmp/tag',$tag);
+                  $meta=$s->getMetaData($path);
+                  if ($meta['etag'] !== ($n > 40 ? md5($tag) : $tag)) throw new Exception('metadata mismatch');
+                  $s->getCache()->put($path,$meta);
+                  if ($s->hasUpdated($path,0)) throw new Exception('false update');
+                  file_put_contents('/tmp/tag',str_repeat('b',$n));
+                  if (!$s->hasUpdated($path,0)) throw new Exception('update missed');
+                  echo "Verified length $n\n";
+              }
+          } catch (Throwable $e) { echo $e; exit(1); }
+          PHP
+          php verify.php
