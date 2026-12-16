@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 Nextcloud contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Storage check 68033
+on:
+  push:
+    branches: ['ci/68033-*']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - run: npm ci --no-audit --no-fund
+      - name: Reproduce on master
+        run: |
+          file=apps/files_external/src/actions/inlineStorageCheckAction
+          git restore --source=HEAD^ -- "$file.ts"
+          if npm test -- "$file.spec.ts"; then exit 1; fi
+          git restore -- "$file.ts"
+      - name: Run external storage tests
+        run: npm test -- apps/files_external
+      - name: Lint
+        run: npx --no-install eslint apps/files_external/src/actions/inlineStorageCheckAction*.ts
