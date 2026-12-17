@@ -9,10 +9,25 @@ declare(strict_types=1);
 
 namespace OCA\Files_Trashbin\Sabre;
 
+use OCP\Files\ForbiddenException;
 use Sabre\DAV\Exception\Forbidden;
+use Sabre\DAV\Exception\NotFound;
 use Sabre\DAV\IFile;
 
 abstract class AbstractTrashFile extends AbstractTrash implements IFile, ITrash {
+	/** @return resource */
+	protected function openFile(string $path) {
+		try {
+			$stream = $this->data->getStorage()->fopen($path, 'rb');
+		} catch (ForbiddenException) {
+			throw new Forbidden();
+		}
+		if ($stream === false) {
+			throw new NotFound();
+		}
+		return $stream;
+	}
+
 	#[\Override]
 	public function put($data) {
 		throw new Forbidden();
