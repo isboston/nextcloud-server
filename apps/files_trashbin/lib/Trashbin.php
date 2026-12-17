@@ -1041,7 +1041,14 @@ class Trashbin implements IEventListener {
 
 			$charsToRemove = $length - $maxLength + 1;
 			$charLength = mb_strlen($trashFilename);
-			$start = mb_substr($trashFilename, 0, intdiv($charLength, 2) - $charsToRemove);
+			$prefixLength = intdiv($charLength, 2) - $charsToRemove;
+			if ($prefixLength < 0) {
+				// Keep the timestamp intact when the byte overflow exceeds half the character count.
+				$end = mb_strcut($trashFilename, -intdiv($maxLength, 2));
+				$start = mb_strcut($trashFilename, 0, $maxLength - strlen($end) - 1);
+				return $start . '_' . $end;
+			}
+			$start = mb_substr($trashFilename, 0, $prefixLength);
 			$end = mb_substr($trashFilename, intdiv($charLength, 2));
 			return $start . '_' . $end;
 		}

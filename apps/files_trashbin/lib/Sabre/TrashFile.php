@@ -10,17 +10,11 @@ declare(strict_types=1);
 namespace OCA\Files_Trashbin\Sabre;
 
 use OCA\Files_Trashbin\Trashbin;
-use OCP\Files\ForbiddenException;
-use Sabre\DAV\Exception\Forbidden;
 
 class TrashFile extends AbstractTrashFile {
 	#[\Override]
 	public function get() {
-		try {
-			return $this->data->getStorage()->fopen(Trashbin::getTrashFilename($this->data->getInternalPath(), $this->getDeletionTime()), 'rb');
-		} catch (ForbiddenException) {
-			throw new Forbidden();
-		}
+		return $this->openFile(dirname($this->data->getInternalPath()) . '/' . $this->getName());
 	}
 
 	#[\Override]

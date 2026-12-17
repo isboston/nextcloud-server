@@ -753,6 +753,15 @@ class TrashbinTest extends \Test\TestCase {
 		];
 	}
 
+	public function testLongMultibyteTrashFilenameFitsByteLimit(): void {
+		$name = Trashbin::getTrashFilename(str_repeat('я', 200) . '.docx', 1700000000);
+
+		self::assertLessThanOrEqual(250, strlen($name));
+		self::assertTrue(mb_check_encoding($name, 'UTF-8'));
+		self::assertStringStartsWith('я', $name);
+		self::assertStringEndsWith('.docx.d1700000000', $name);
+	}
+
 	#[DataProvider(methodName: 'trashFilenameProvider')]
 	public function testGetTrashFilename(string $filename, string $expected): void {
 		$result = Trashbin::getTrashFilename($filename, 1234);
