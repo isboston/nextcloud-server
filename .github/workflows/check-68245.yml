@@ -37,3 +37,31 @@ jobs:
         run: |
           composer run test -- apps/dav/tests/unit/CalDAV/CalDavBackendTest.php
 
+      - name: Verify a real subscription and calendar sharing an ID
+        run: |
+          cat > check-calendar.php <<'PHP'
+          <?php
+          define('OC_CONSOLE', true);
+          require 'lib/base.php';
+          $backend = \OCP\Server::get(\OCA\DAV\CalDAV\CalDavBackend::class);
+          $user = 'principals/users/admin';
+          $backend->createCalendar($user, 'local-test', []);
+          $calendar = array_values(array_filter($backend->getCalendarsForUser($user), fn($c) => $c['uri'] === 'local-test'))[0];
+          $id = (int)$calendar['id'];
+          for ($i = 0; $i < 20; $i++) {
+              $backend->createSubscription($user, "feed-$i", ['{http://calendarserver.org/ns/}source' => new \Sabre\DAV\Xml\Property\Href(['https://example.org/calendar.ics'])]);
+              if ($backend->getSubscriptionById($id)) break;
+          }
+          if (!$backend->getSubscriptionById($id)) throw new Exception("No matching subscription");
+          foreach ([0, 1] as $type) {
+              $uri = "event-$type.ics";
+              $ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\nBEGIN:VEVENT\r\nUID:event-$type\r\nDTSTAMP:20261217T120000Z\r\nDTSTART:20261218T120000Z\r\nDTEND:20261218T130000Z\r\nSUMMARY:Test\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+              $backend->createCalendarObject($id,$uri,$ics,$type);
+              $event = $backend->getCalendarObject($id,$uri,$type);
+              if (!$event) throw new Exception('Missing stored event');
+              $found = $backend->getCalendarObjectById($user,(int)$event['id']);
+              if ($type === 0 ? ($found['uri'] ?? null) !== $uri : $found !== null) throw new Exception('Unexpected result');
+              echo "Verified calendar type $type with shared ID $id\n";
+          }
+          PHP
+          php check-calendar.php
