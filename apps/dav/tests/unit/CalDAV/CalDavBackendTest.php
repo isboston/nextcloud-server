@@ -730,12 +730,22 @@ EOD;
 	public function testGetCalendarObjectByIdIgnoresSubscriptions(): void {
 		$calendarId = $this->createTestCalendar();
 		$uri = $this->createEvent($calendarId);
-		$event = $this->backend->getCalendarObject($calendarId, $uri);
-		$this->backend->createCalendarObject($calendarId, 'feed.ics', $event['calendardata'], CalDavBackend::CALENDAR_TYPE_SUBSCRIPTION);
-		$cached = $this->backend->getCalendarObject($calendarId, 'feed.ics', CalDavBackend::CALENDAR_TYPE_SUBSCRIPTION);
+		$id = (int)$this->backend->getCalendarObject($calendarId, $uri)['id'];
+		self::assertSame($uri, $this->backend->getCalendarObjectById(self::UNIT_TEST_USER, $id)['uri']);
 
-		self::assertSame($uri, $this->backend->getCalendarObjectById(self::UNIT_TEST_USER, (int)$event['id'])['uri']);
-		self::assertNull($this->backend->getCalendarObjectById(self::UNIT_TEST_USER, (int)$cached['id']));
+		// Model a cached subscription whose ID coincides with the calendar ID.
+		$this->db->beginTransaction();
+		try {
+			$qb = $this->db->getQueryBuilder();
+			$qb->update('calendarobjects')
+				->set('calendartype', $qb->createNamedParameter(CalDavBackend::CALENDAR_TYPE_SUBSCRIPTION, IQueryBuilder::PARAM_INT))
+				->where($qb->expr()->eq('id', $qb->createNamedParameter($id, IQueryBuilder::PARAM_INT)))
+				->executeStatement();
+
+			self::assertNull($this->backend->getCalendarObjectById(self::UNIT_TEST_USER, $id));
+		} finally {
+			$this->db->rollBack();
+		}
 	}
 
 	public function testGetCalendarObjectByUID(): void {
