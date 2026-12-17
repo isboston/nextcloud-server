@@ -1,0 +1,39 @@
+name: Verify issue 68245
+on:
+  push:
+    branches: [verify/68245-regression]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 10
+          submodules: true
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.4'
+          extensions: bz2, curl, gd, intl, mbstring, sqlite3, pdo_sqlite, zip, imagick
+          coverage: none
+      - name: Install Nextcloud with SQLite
+        run: |
+          composer install --no-interaction --no-progress
+          mkdir -p data
+          cp tests/preseed-config.php config/config.php
+          php occ maintenance:install --database sqlite --admin-user admin --admin-pass testpassword
+
+      - name: Reproduce on master
+        run: |
+          git restore --source=621548bea37e81e073386218d091f1136ac8fd96 -- apps/dav/lib/CalDAV/CalDavBackend.php
+          if composer run test -- --filter 'testGetCalendarObjectByIdIgnoresSubscriptions' apps/dav/tests/unit/CalDAV/CalDavBackendTest.php > /tmp/before 2>&1; then cat /tmp/before; exit 1; fi
+          tail -60 /tmp/before
+          grep -E 'Failures: [1-9]|Failed asserting' /tmp/before
+          git restore -- apps/dav/lib/CalDAV/CalDavBackend.php
+      - name: Run fixed tests
+        run: |
+          composer run test -- apps/dav/tests/unit/CalDAV/CalDavBackendTest.php
+
