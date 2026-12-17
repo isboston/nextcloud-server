@@ -727,6 +727,17 @@ EOD;
 		$this->assertEqualsCanonicalizing($expectedEventsInResult, $result);
 	}
 
+	public function testGetCalendarObjectByIdIgnoresSubscriptions(): void {
+		$calendarId = $this->createTestCalendar();
+		$uri = $this->createEvent($calendarId);
+		$event = $this->backend->getCalendarObject($calendarId, $uri);
+		$this->backend->createCalendarObject($calendarId, 'feed.ics', $event['calendardata'], CalDavBackend::CALENDAR_TYPE_SUBSCRIPTION);
+		$cached = $this->backend->getCalendarObject($calendarId, 'feed.ics', CalDavBackend::CALENDAR_TYPE_SUBSCRIPTION);
+
+		self::assertSame($uri, $this->backend->getCalendarObjectById(self::UNIT_TEST_USER, (int)$event['id'])['uri']);
+		self::assertNull($this->backend->getCalendarObjectById(self::UNIT_TEST_USER, (int)$cached['id']));
+	}
+
 	public function testGetCalendarObjectByUID(): void {
 		$calendarId = $this->createTestCalendar();
 		$uri = static::getUniqueID('calobj');
