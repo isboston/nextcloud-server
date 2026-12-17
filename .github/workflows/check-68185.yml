@@ -1,0 +1,58 @@
+name: Verify issue 68185
+on:
+  push:
+    branches: [verify/68185-regression]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 10
+          submodules: true
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.4'
+          extensions: bz2, curl, gd, intl, mbstring, sqlite3, pdo_sqlite, zip, imagick
+          coverage: none
+      - name: Install Nextcloud with SQLite
+        run: |
+          composer install --no-interaction --no-progress
+          mkdir -p data
+          cp tests/preseed-config.php config/config.php
+          php occ maintenance:install --database sqlite --admin-user admin --admin-pass testpassword
+
+      - name: Reproduce on master
+        run: |
+          git restore --source=621548bea37e81e073386218d091f1136ac8fd96 -- apps/files_trashbin/lib
+          if composer run test -- --filter 'testGetPreservesDirectory|testGetMissingFileThrowsNotFound|testLongMultibyteTrashFilename' apps/files_trashbin/tests/TrashbinTest.php apps/files_trashbin/tests/Sabre/TrashFileTest.php > /tmp/before 2>&1; then cat /tmp/before; exit 1; fi
+          tail -60 /tmp/before
+          grep -E 'Failures: [1-9]|Failed asserting' /tmp/before
+          git restore -- apps/files_trashbin/lib
+      - name: Run fixed tests
+        run: |
+          composer run test -- apps/files_trashbin/tests/TrashbinTest.php apps/files_trashbin/tests/Sabre/TrashFileTest.php
+      - name: Download a deleted file over WebDAV
+        run: |
+          php occ config:system:set trusted_domains 1 --value=127.0.0.1
+          php occ app:enable files_trashbin
+          php -S 127.0.0.1:8888 >/tmp/web.log 2>&1 &
+          sleep 2
+          python3 - <<'PY'
+          import base64, urllib.request as http, urllib.parse as url, xml.etree.ElementTree as ET
+          def request(method,path,data=None):
+              req=http.Request('http://127.0.0.1:8888'+path,method=method,data=data,headers={'Authorization':'Basic '+base64.b64encode(b'admin:testpassword').decode(),'Depth':'1'})
+              return http.urlopen(req,timeout=20).read()
+          name='я'*115+'.txt'
+          path='/remote.php/dav/files/admin/'+url.quote(name)
+          request('PUT',path,b'regression test')
+          request('DELETE',path)
+          root=ET.fromstring(request('PROPFIND','/remote.php/dav/trashbin/admin/trash/'))
+          href=next(e.text for e in root.iter('{DAV:}href') if name+'.d' in url.unquote(e.text))
+          assert request('GET',href)==b'regression test'
+          print('Verified deleted file contents over WebDAV')
+          PY
